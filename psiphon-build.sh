@@ -196,7 +196,9 @@ mkdir -p "$out"
             exit 2
         fi
         export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=1 GOFLAGS=-mod=vendor
-        go build -buildmode=pie -trimpath -ldflags "-s -w -checklinkname=0" -o "$out/psiphon-tunnel-core$ext" ./ConsoleClient
+        # 16 KB pages: Android 15 phones with them refuse 4 KB-aligned
+        # libraries, and Play requires it.
+        go build -buildmode=pie -trimpath -ldflags "-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o "$out/psiphon-tunnel-core$ext" ./ConsoleClient
     else
         export GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" CGO_ENABLED=0 GOFLAGS=-mod=vendor
         go build -trimpath -ldflags "-s -w" -o "$out/psiphon-tunnel-core$ext" ./ConsoleClient
