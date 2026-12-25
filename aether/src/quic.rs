@@ -314,24 +314,25 @@ const KEEPALIVE_PERIOD: Duration = Duration::from_secs(15);
 /// own idle timeout takes two minutes to say so.
 const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Whether the edge still answers: packets received when a ping went out, and by when one
-/// more has to have arrived.
+/// Whether the edge still answers: how much it had acknowledged when a ping went out, and by
+/// when that has to have grown. What it sends by itself is no answer: it goes on repeating
+/// packets on a path that no longer carries ours.
 #[derive(Default)]
 struct Liveness {
-    waiting: Option<(usize, Instant)>,
+    waiting: Option<(u64, Instant)>,
 }
 
 impl Liveness {
     /// A ping was sent. One still waiting keeps its deadline.
-    fn pinged(&mut self, received: usize, now: Instant) {
+    fn pinged(&mut self, acked: u64, now: Instant) {
         self.waiting
-            .get_or_insert((received, now + KEEPALIVE_TIMEOUT));
+            .get_or_insert((acked, now + KEEPALIVE_TIMEOUT));
     }
 
-    /// True once a ping went unanswered for too long. Any packet since it is an answer.
-    fn is_dead(&mut self, received: usize, now: Instant) -> bool {
+    /// True once a ping went unanswered for too long. Anything acknowledged since is an answer.
+    fn is_dead(&mut self, acked: u64, now: Instant) -> bool {
         match self.waiting {
-            Some((before, _)) if received != before => {
+            Some((before, _)) if acked != before => {
                 self.waiting = None;
                 false
             }
@@ -435,11 +436,11 @@ pub async fn run(
             }
         }
 
-        if liveness.is_dead(conn.stats().recv, Instant::now()) {
+        if liveness.is_dead(conn.stats().acked_bytes, Instant::now()) {
             log::warn!(
                 "no answer from edge within {KEEPALIVE_TIMEOUT:?}; connection is stalled"
             );
-            return Err(AetherError::Masque("h3 keepalive timeout".into()));
+            return Err(AetherError::Stalled("h3"));
         }
 
         let timeout = conn.timeout();
@@ -450,7 +451,7 @@ pub async fn run(
             _ = keepalive_interval.tick() => {
                 if conn.is_established() {
                     match conn.send_ack_eliciting() {
-                        Ok(()) => liveness.pinged(conn.stats().recv, Instant::now()),
+                        Ok(()) => liveness.pinged(conn.stats().acked_bytes, Instant::now()),
                         Err(e) => log::debug!("keepalive ping failed: {e}"),
                     }
                 }
@@ -1164,7 +1165,7 @@ mod v2_bait_tests {
         liveness.pinged(5, start + KEEPALIVE_PERIOD);
         assert!(liveness.is_dead(5, late));
 
-        // Anything received since is an answer, and the next ping starts afresh.
+        // Anything acknowledged since is an answer, and the next ping starts afresh.
         assert!(!liveness.is_dead(6, late));
         assert_eq!(liveness.wait(late), None);
         liveness.pinged(6, late);
