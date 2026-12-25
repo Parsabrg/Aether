@@ -389,7 +389,12 @@ impl GatewayStrikes {
     /// then fall silent, so one that does before it ever proved itself gets no second try.
     fn ended(&mut self, lasted: std::time::Duration, how: &Result<()>) {
         let stalled = matches!(how, Err(AetherError::Tunnel(TunnelError::Stalled(_))));
-        let lost = matches!(how, Err(AetherError::Tunnel(TunnelError::NetworkLost(_))));
+        let lost = matches!(
+            how,
+            Err(AetherError::Tunnel(
+                TunnelError::NetworkLost(_) | TunnelError::NetworkMoved
+            ))
+        );
         if lasted >= TUNNEL_STAYED_UP || (!stalled && lasted >= GATEWAY_PROVEN_AFTER) {
             self.proven = self.current;
         }
@@ -602,6 +607,7 @@ pub(crate) async fn run_masque_tunnel(
 ) -> Result<()> {
     let h2 = masque_h2::enabled();
     let dial = if h2 { masque_h2::h2_peer(peer) } else { peer };
+    let moved = std::pin::pin!(crate::egress::network_moved(dial));
 
     let mut hop = establish_masque(
         identity,
@@ -625,6 +631,7 @@ pub(crate) async fn run_masque_tunnel(
     let tunnel_result = tokio::select! {
         result = &mut hop.exit => result,
         reason = exit_policy_guard(&hop.stack, &policy) => return Err(reason),
+        _ = moved => return Err(AetherError::from(TunnelError::NetworkMoved)),
         never = listeners.serve(&hop.stack) => match never {},
     };
 
