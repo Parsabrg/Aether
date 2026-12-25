@@ -228,6 +228,7 @@ pub(crate) async fn run_masque(
                     MASQUE_GATEWAY_REST
                 );
                 last_good_peer = strikes.proven;
+                lastconn::forget(&lastconn_path, &peer.to_string());
                 crate::sni::forget();
                 crate::opener::forget();
             }
